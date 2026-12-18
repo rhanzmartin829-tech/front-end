@@ -1,0 +1,594 @@
+==========================================================================
+ AUTHENTICATION GUIDE (LOGIN FIRST) - STEP BY STEP
+ Node.js + TypeScript + Express + Supabase  /  React + Vite + Tailwind
+==========================================================================
+
+WHAT YOU GET
+------------
+- A login page. Nobody can see or touch any user data until they log in.
+- Self-registration (a "Register" tab on the login page). Registering
+  also logs the person in.
+- Login tokens (JWT) that expire (default: 1 day).
+- ROLE-READY permissions. Your table has no "role" column yet, so the app
+  works WITHOUT roles today, and switches on role permissions
+  automatically the moment you add the column later (Step 9).
+- A normal user sees only their own profile. An admin sees everyone.
+
+IMPORTANT - READ THIS FIRST (security warning)
+----------------------------------------------
+Until you add the "role" column (Step 9), EVERY logged-in account has
+FULL access (it can list, edit and delete all users), and ANYONE who can
+reach your backend can register an account.
+
+  -> On your own computer while learning: that is fine.
+  -> Before putting this online / sharing it with others: do Step 9 first.
+
+(The server prints a WARNING about this every time it starts, until you
+ add the role column.)
+
+
+TABLE OF CONTENTS
+-----------------
+  PART A - UNDERSTAND IT (5 minutes of reading)
+  PART B - SET IT UP, STEP BY STEP
+      Step 1   Back up and unzip
+      Step 2   Install the new backend packages
+      Step 3   Configure the backend .env
+      Step 4   (Recommended) Run the security SQL in Supabase
+      Step 5   Start the backend
+      Step 6   Test the backend with Postman
+      Step 7   Start the frontend
+      Step 8   Use the app in the browser
+      Step 9   Add roles LATER (when you modify your Supabase SQL)
+      Step 10  Make yourself admin and manage roles in the app
+  PART C - REFERENCE
+      Permission table / API endpoints / File list / How it works
+      How to add another role / How to protect a new route
+      Security checklist before going live
+      Troubleshooting
+
+
+==========================================================================
+ PART A - UNDERSTAND IT
+==========================================================================
+
+A1. Authentication vs. Authorization
+------------------------------------
+  Authentication = "WHO are you?"    (login: email + password)
+  Authorization  = "WHAT may you do?" (roles: user / admin)
+
+  Real-life example: showing your ID at a building entrance is
+  authentication. Your badge only opening certain floors is authorization.
+
+A2. Why we never store passwords
+--------------------------------
+  Your "hash" column holds a bcrypt hash, a one-way scramble of the
+  password. When you log in, the server scrambles what you typed and
+  compares the two scrambles. It never needs the real password, and
+  nobody (not even you) can turn a hash back into the password.
+
+A3. What is a JWT (login token)?
+--------------------------------
+  After a correct login the server hands the browser a long text called a
+  token. It looks like:   eyJhbGciOiJIUzI1NiIs...
+  Think of it as a wristband at a festival:
+    - The server signs it with a secret key (JWT_SECRET in .env).
+    - The browser shows it on every request:
+          Authorization: Bearer <token>
+    - The server checks the signature. If someone changes even one
+      character, the signature breaks and the token is rejected.
+    - The token has an expiry time. After that you must log in again.
+
+  The token only contains your user id and email. It does NOT contain
+  your password or your role.
+
+A4. The login flow
+------------------
+  Browser                         Backend                      Supabase
+     |  POST /api/auth/login        |                              |
+     |  {email, password} --------> |  find user by email -------> |
+     |                              |  <------- row (with hash)    |
+     |                              |  bcrypt.compare(password,    |
+     |                              |                 hash)        |
+     |  <------ {token, user} ----- |  OK -> sign a token          |
+     |                              |                              |
+     |  GET /api/users              |                              |
+     |  Authorization: Bearer ... ->|  check signature + expiry    |
+     |                              |  load user from database --> |
+     |                              |  check role/permission       |
+     |  <------ the data ---------- |                              |
+
+A5. Why the backend looks the user up on EVERY request
+------------------------------------------------------
+  The token only proves who you are. The backend then reads your
+  CURRENT row from the database. Benefits:
+    - If an admin deletes you, your token stops working immediately.
+    - If an admin changes your role, it takes effect immediately.
+
+A6. Where the frontend keeps the token
+--------------------------------------
+  In the browser's localStorage, so you stay logged in after refreshing.
+  "Log out" deletes it. This is the simplest approach for learning.
+  (See the security checklist at the end for the more secure alternative.)
+
+A7. "Role-ready" - how it works with no role column yet
+-------------------------------------------------------
+  When the backend starts it asks the database: "Does users_info have a
+  role column?"
+     NO  -> role checks are skipped. Every logged-in user is full access.
+     YES -> permissions are enforced (see the table in Part C).
+  You never have to change code to switch it on. You only run SQL and
+  restart the backend.
+
+
+==========================================================================
+ PART B - SET IT UP, STEP BY STEP
+==========================================================================
+
+--------------------------------------------------------------------------
+ STEP 1: BACK UP AND UNZIP
+--------------------------------------------------------------------------
+Two new zip files were made: backend.zip and frontend.zip.
+
+IF YOU HAVE NO LOCAL CHANGES YOU CARE ABOUT:
+  1. Rename your current "backend" and "frontend" folders to
+     "backend_old" and "frontend_old" (as a backup).
+  2. Extract both new zips.
+  3. Copy your real DATABASE_URL from backend_old/.env (see Step 3).
+
+IF YOU CHANGED FILES YOURSELF:
+  Do not overwrite blindly. Compare using the file list in Part C
+  ("Files added / changed") and copy over only what you need.
+
+The new zips already include these earlier fixes:
+  - Birthday timezone fix (dates no longer show one day early)
+  - "Birthday" field (required when creating a user)
+
+--------------------------------------------------------------------------
+ STEP 2: INSTALL THE NEW BACKEND PACKAGES
+--------------------------------------------------------------------------
+Open a terminal INSIDE the "backend" folder and run:
+
+    npm install
+
+What is new:
+  jsonwebtoken        creates and checks login tokens (JWT)
+  express-rate-limit  blocks password-guessing (too many failed logins)
+  @types/jsonwebtoken TypeScript definitions for jsonwebtoken (dev only)
+
+The frontend needs NO new packages. (For the frontend, running
+"npm install" once is still needed if the folder is new.)
+
+--------------------------------------------------------------------------
+ STEP 3: CONFIGURE THE BACKEND .env
+--------------------------------------------------------------------------
+Open backend/.env. It must contain these lines:
+
+    PORT=3000
+    DATABASE_URL=postgresql://postgres:YourRealPassword@db.xxxx.supabase.co:5432/postgres
+    BCRYPT_SALT_ROUNDS=10
+    CORS_ORIGIN=http://localhost:5173
+    JWT_SECRET=<a long random string, at least 32 characters>
+    JWT_EXPIRES_IN=1d
+
+(a) DATABASE_URL
+    Paste the same Supabase connection string you used before.
+    Remember: special characters in the password must be URL-encoded
+    (@ -> %40, # -> %23, / -> %2F).
+
+(b) JWT_SECRET
+    The .env in the new zip already has a freshly generated random secret.
+    If you keep your OLD .env instead, you must add this line yourself.
+    To generate a new secret, run this in any terminal:
+
+      node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+
+    Copy the long output and paste it after JWT_SECRET=
+
+    The server REFUSES to start if JWT_SECRET is missing, shorter than 32
+    characters, or still starts with CHANGE_ME. That is on purpose: a
+    guessable secret would let anyone forge login tokens.
+
+    Never share it. Never put it in Git (.env is already git-ignored).
+    If you change it later, everybody is logged out (that is normal).
+
+(c) JWT_EXPIRES_IN
+    How long a login lasts. Examples:  15m   1h   1d   7d
+
+--------------------------------------------------------------------------
+ STEP 4: (RECOMMENDED) RUN THE SECURITY SQL IN SUPABASE
+--------------------------------------------------------------------------
+1. Supabase dashboard -> SQL Editor -> New query.
+2. Open the file  backend/sql/01_security_setup.sql  copy everything,
+   paste it into the SQL editor and click Run.
+
+What it does (it does NOT delete or change your data):
+  - Unique index on email (no duplicate emails, ignoring upper/lower case)
+  - Makes the id column auto-generate UUIDs
+  - Turns on Row Level Security (RLS)
+
+Why RLS matters: Supabase also exposes your tables through its own public
+API. Without RLS, anyone with your project's public "anon key" could read
+the password hashes. With RLS on (and no policies), that public API sees
+nothing, while YOUR backend keeps working because it connects directly
+with the database owner login.
+
+If the unique index step fails with "could not create unique index",
+you have duplicate emails. Delete or fix the duplicates and run it again.
+
+After running it, do Step 5 and Step 6 and check everything still works.
+(If something breaks after enabling RLS, tell me the exact error.)
+
+--------------------------------------------------------------------------
+ STEP 5: START THE BACKEND
+--------------------------------------------------------------------------
+In the backend terminal:
+
+    npm run dev
+
+You should see:
+
+    Database connected at: 2026-...
+    WARNING: no "role" column in users_info. All logged-in users have FULL access.
+             Add the column later with sql/add_role.sql, then restart the server.
+    Server running at http://localhost:3000
+
+The WARNING is EXPECTED for now. It disappears after Step 9.
+
+If you see "JWT_SECRET is missing, too short..." -> fix Step 3(b).
+
+--------------------------------------------------------------------------
+ STEP 6: TEST THE BACKEND WITH POSTMAN (before touching the frontend)
+--------------------------------------------------------------------------
+Testing the backend alone first makes problems much easier to find.
+For POST requests: Body tab -> raw -> JSON.
+
+TEST 1 - Protected route WITHOUT a token (must be refused)
+    GET  http://localhost:3000/api/users
+    Expected: 401  {"message":"Please log in to continue."}
+    This proves the data is now locked.
+
+TEST 2 - Register
+    POST http://localhost:3000/api/auth/register
+    {
+      "first_name": "Maria",
+      "last_name": "Santos",
+      "email": "maria@example.com",
+      "password": "MyStrongPass123",
+      "date": "2003-01-20"
+    }
+    Expected: 201. The response contains "token" and "user".
+    The response never contains the hash.
+
+TEST 3 - Register the same email again
+    Expected: 409 "A user with this email already exists."
+
+TEST 4 - Login with a WRONG password
+    POST http://localhost:3000/api/auth/login
+    { "email": "maria@example.com", "password": "wrongwrong" }
+    Expected: 401 "Invalid email or password."
+    (An unknown email gives the exact same message. That is intentional,
+     so attackers cannot find out which emails are registered.)
+
+TEST 5 - Login correctly
+    { "email": "maria@example.com", "password": "MyStrongPass123" }
+    Expected: 200 with a "token". COPY THE TOKEN (the long text).
+
+TEST 6 - Use the token
+    In Postman open the "Authorization" tab, choose Type = "Bearer Token",
+    paste the token into the Token box. Then:
+      GET http://localhost:3000/api/auth/me      -> 200, your details
+      GET http://localhost:3000/api/users        -> 200, the user list
+
+    TIP - save the token automatically: on the Login request, open the
+    "Scripts" tab (older Postman: "Tests") and add:
+        pm.collectionVariables.set("token", pm.response.json().data.token);
+    Then in other requests use Bearer Token = {{token}}
+
+TEST 7 - A tampered token
+    Change one character of the token and call /api/users.
+    Expected: 401 "Invalid token. Please log in again."
+
+TEST 8 - Can't delete yourself
+    DELETE http://localhost:3000/api/users/<your own id>
+    Expected: 400 "You cannot delete your own account."
+
+TEST 9 - Brute-force protection (optional)
+    Send a wrong-password login 21 times quickly.
+    Expected: after 20 failures you get 429 "Too many attempts".
+    Restarting the backend resets the counter.
+
+--------------------------------------------------------------------------
+ STEP 7: START THE FRONTEND
+--------------------------------------------------------------------------
+Open a SECOND terminal inside the "frontend" folder:
+
+    npm install        (only needed the first time)
+    npm run dev
+
+Open  http://localhost:5173
+Make sure frontend/.env says:   VITE_API_URL=http://localhost:3000
+
+--------------------------------------------------------------------------
+ STEP 8: USE THE APP IN THE BROWSER
+--------------------------------------------------------------------------
+1. You land on the LOGIN page (Log in / Register tabs).
+2. Click "Register", fill in the form (Birthday is required) and click
+   "Create account". You are logged in immediately.
+3. Because no roles exist yet, you see the Dashboard: add, search, edit
+   and delete users, same as before. Your name and a "Log out" button
+   are at the top right.
+4. Refresh the page (F5): you stay logged in.
+5. Click "Log out" -> back to the login page.
+6. Log in again with your email and password.
+
+OLD USERS: users that were created through the earlier version of this
+backend have proper bcrypt hashes, so they can log in with the password
+they were created with. Rows created some other way (typed directly in
+Supabase with a plain password, for example) cannot log in, because their
+"hash" is not a real bcrypt hash. Fix: log in with any working account and
+edit that user in the dashboard, giving them a new password.
+
+--------------------------------------------------------------------------
+ STEP 9: ADD ROLES LATER (when you modify your Supabase SQL)
+--------------------------------------------------------------------------
+When you are ready for roles:
+
+1. Open  backend/sql/add_role.sql
+2. Find this line and put YOUR registered email in it:
+
+       WHERE LOWER(email) = LOWER('your-email@example.com');
+
+3. Supabase -> SQL Editor -> paste the whole file -> Run.
+   It will:
+     - add a "role" column ("user" or "admin"), default "user"
+     - make every existing account a normal "user"
+     - make YOUR email an "admin"
+     - show you the table so you can check
+
+   If you re-run it, an "already exists" message on the constraint line is
+   harmless.
+
+4. RESTART THE BACKEND (Ctrl+C, then npm run dev).
+   You should now see:
+       Role column found: role-based permissions are ON ("user" and "admin").
+   The WARNING is gone.
+
+5. In the browser: log out and log in again.
+   - As admin you see the Dashboard, with a new "Role" column and a Role
+     dropdown in the forms.
+   - Log in as a normal user to see the "Your account" profile page only.
+
+You can add your own roles/columns however you like in your SQL. Just keep
+a column named exactly  role  that holds the text 'user' or 'admin'.
+
+--------------------------------------------------------------------------
+ STEP 10: MAKE PEOPLE ADMIN / MANAGE ROLES IN THE APP
+--------------------------------------------------------------------------
+Once you are an admin:
+  - "Edit" a user -> change the Role dropdown -> Save changes.
+    It takes effect immediately, even if that person is logged in.
+  - "Add a new user" -> choose a role right away.
+  - You cannot change YOUR OWN role, and you cannot delete YOUR OWN
+    account. This prevents locking yourself out. (To demote or remove an
+    admin, ask another admin.)
+  - Anyone who registers on their own always starts as "user". Even if a
+    hacker adds "role":"admin" to the request, the backend ignores it.
+
+If you ever lose all admins, fix it in Supabase SQL Editor:
+    UPDATE users_info SET role = 'admin' WHERE LOWER(email) = LOWER('you@example.com');
+
+
+==========================================================================
+ PART C - REFERENCE
+==========================================================================
+
+C1. WHO CAN DO WHAT
+-------------------
+                                 | Role column missing | Role column exists
+                                 |  (all logged in)    | admin    | user
+  -------------------------------+---------------------+----------+--------
+  Register / log in              |  anyone             | anyone   | anyone
+  See own profile / edit own     |  yes                | yes      | yes
+  List all users                 |  yes                | yes      | NO (403)
+  View another user              |  yes                | yes      | NO (403)
+  Create a user (with a role)    |  yes (no role)      | yes      | NO (403)
+  Edit another user              |  yes                | yes      | NO (403)
+  Change someone's role          |  not possible       | yes*     | NO (403)
+  Delete another user            |  yes                | yes      | NO (403)
+  Delete own account             |  no                 | no       | no (400)
+
+  * not your own role.
+
+C2. API ENDPOINTS
+-----------------
+  PUBLIC
+    POST /api/auth/register    create account, returns token (201)
+    POST /api/auth/login       log in, returns token (200)
+    GET  /health               is the API running
+
+  NEEDS  Authorization: Bearer <token>
+    GET    /api/auth/me        who am I (200)
+    GET    /api/users          list all users               (admin)
+    POST   /api/users          create a user                (admin)
+    GET    /api/users/:id      one user                     (admin or self)
+    PUT    /api/users/:id      update a user                (admin or self)
+    DELETE /api/users/:id      delete a user                (admin)
+
+  Status codes you will see:
+    400 bad input / invalid UUID / cannot change own role / cannot delete self
+    401 not logged in, bad or expired token, wrong password
+    403 logged in but not allowed
+    404 user not found
+    409 email already exists
+    429 too many failed attempts
+
+C3. FILES ADDED / CHANGED
+-------------------------
+BACKEND (new files marked NEW)
+  src/config/jwt.ts                    NEW  reads JWT_SECRET, refuses weak ones
+  src/config/database.ts               date fix, SSL option, role detection
+  src/types/auth.types.ts              NEW  the "req.user" type
+  src/types/user.types.ts              roles list, optional role field
+  src/utils/token.ts                   NEW  creates login tokens
+  src/utils/permissions.ts             NEW  "can this user manage others?"
+  src/utils/user.helpers.ts            NEW  shared validation + create-user code
+  src/middleware/auth.middleware.ts    NEW  authenticate / requireAdmin /
+                                            requireSelfOrAdmin
+  src/middleware/rate-limit.middleware.ts NEW  limits failed logins
+  src/controllers/auth.controller.ts   NEW  register, login, me
+  src/controllers/user.controller.ts   uses the helpers + role/permission rules
+  src/routes/auth.routes.ts            NEW  /api/auth/...
+  src/routes/user.routes.ts            adds permission checks per route
+  src/app.ts                           mounts /api/auth, locks /api/users
+  src/server.ts                        detects the role column at startup
+  sql/01_security_setup.sql            NEW  unique email + RLS
+  sql/add_role.sql                     NEW  the role column (Step 9)
+  .env / .env.example                  JWT_SECRET, JWT_EXPIRES_IN
+  package.json                         3 new packages
+
+FRONTEND
+  src/api/http.ts                      NEW  one fetch helper, adds the token
+  src/api/auth.ts                      NEW  login / register / me calls
+  src/api/users.ts                     now uses http.ts
+  src/context/AuthContext.tsx          NEW  "who is logged in" for the whole app
+  src/pages/AuthPage.tsx               NEW  Log in / Register page
+  src/pages/Dashboard.tsx              NEW  admin screen (the old App.tsx)
+  src/pages/Profile.tsx                NEW  normal-user screen
+  src/components/Header.tsx            NEW  name, role, Log out button
+  src/components/UserForm.tsx          Birthday field, optional Role dropdown
+  src/components/UserTable.tsx         Role column, hides Delete on your row
+  src/utils/payload.ts                 NEW  form values -> API body
+  src/App.tsx                          now just chooses which page to show
+  src/main.tsx                         wraps the app in <AuthProvider>
+  src/types.ts                         role + Session types
+
+C4. HOW THE FRONTEND DECIDES WHAT TO SHOW (src/App.tsx)
+-------------------------------------------------------
+    checking the saved token ....... "Loading..."
+    not logged in .................. AuthPage   (login / register)
+    logged in, canManageUsers ...... Dashboard  (everyone's data)
+    logged in, normal user ......... Profile    (own data only)
+
+  The backend sends "canManageUsers" in every login response. This is
+  only for deciding what to DISPLAY. The REAL protection is always in the
+  backend: even if someone edits the frontend, the API still answers 403.
+  Never rely on hiding buttons for security.
+
+  If any request returns 401 (token expired or account deleted) the app
+  automatically logs out and shows "Your session has expired".
+
+C5. HOW TO ADD ANOTHER ROLE (example: "manager")
+------------------------------------------------
+1. Database (Supabase SQL Editor):
+     ALTER TABLE users_info DROP CONSTRAINT users_info_role_check;
+     ALTER TABLE users_info ADD CONSTRAINT users_info_role_check
+       CHECK (role IN ('user', 'manager', 'admin'));
+2. backend/src/types/user.types.ts:
+     export const ROLES = ["user", "manager", "admin"] as const;
+3. frontend/src/components/UserForm.tsx - add to the Role dropdown:
+     <option value="manager">Manager</option>
+4. Decide what a manager may do. Permission rules live in:
+     backend/src/utils/permissions.ts  (canManageUsers)
+     backend/src/middleware/auth.middleware.ts (requireAdmin, etc.)
+   Example: let managers list users but not delete:
+     - add a new middleware  requireRole("admin","manager")  and use it
+       on GET /api/users only.
+
+C6. HOW TO PROTECT A NEW ROUTE LATER
+------------------------------------
+Everything under /api/users is already behind "authenticate" (see
+src/app.ts). To protect a new group of routes the same way:
+
+    app.use("/api/orders", authenticate, orderRoutes);
+
+Inside a controller, the logged-in person is available as:
+
+    req.user.id   req.user.email   req.user.role
+
+To limit one route to admins:
+
+    router.delete("/:id", requireAdmin, asyncHandler(deleteOrder));
+
+C7. SECURITY CHECKLIST BEFORE PUTTING THIS ONLINE
+-------------------------------------------------
+[ ] Step 9 done: role column exists, and only trusted people are admin
+[ ] Step 4 done: Row Level Security is on
+[ ] JWT_SECRET is long, random, unique to production, never committed
+[ ] The site and API run over HTTPS (never plain http)
+[ ] CORS_ORIGIN is your real frontend address (not localhost)
+[ ] DATABASE_URL password is strong, and was never shared
+[ ] Decide whether open self-registration is what you want. To turn it
+    off, remove the register route in src/routes/auth.routes.ts (and the
+    Register tab in src/pages/AuthPage.tsx) so only admins create users.
+[ ] Consider email verification and "forgot password" - NOT included yet.
+[ ] Tokens are in localStorage. That is simple, but any XSS bug on your
+    site could steal them. A more secure option is an httpOnly cookie,
+    which needs extra backend and frontend changes. Ask if you want it.
+[ ] Logout just deletes the token in the browser. A copied token remains
+    valid until it expires (JWT_EXPIRES_IN), unless the account is
+    deleted. Keep the expiry short for sensitive apps.
+[ ] The rate limiter lives in memory, so it resets when the server
+    restarts. Fine for one server.
+
+C8. TROUBLESHOOTING
+-------------------
+PROBLEM: Server will not start: "JWT_SECRET is missing, too short..."
+FIX:     Step 3(b). The secret needs 32+ characters and must not start
+         with CHANGE_ME. Restart after editing .env.
+
+PROBLEM: Everything returns 401 "Please log in to continue."
+FIX:     That is correct without a token. In Postman use
+         Authorization -> Bearer Token. In the app, log in first.
+
+PROBLEM: 401 "Invalid token. Please log in again."
+FIX:     The token was changed or copied incompletely, OR JWT_SECRET was
+         changed after the token was issued. Log in again.
+
+PROBLEM: 401 "Your session has expired."
+FIX:     Normal after JWT_EXPIRES_IN has passed. Log in again.
+
+PROBLEM: 401 "This account no longer exists."
+FIX:     The user was deleted. Register or ask an admin.
+
+PROBLEM: Login says "Invalid email or password" but I am sure it's right
+FIX:     (1) Check Caps Lock. (2) The account may have been created
+         outside the API with a non-bcrypt "hash". Make a new account or
+         set a new password for it (see Step 8, "OLD USERS").
+
+PROBLEM: 403 "You do not have permission to do this."
+FIX:     Roles are on and your account is a normal "user". Ask an admin to
+         promote you, or run the UPDATE ... SET role = 'admin' SQL.
+
+PROBLEM: I added the role column but nothing changed
+FIX:     Restart the backend (it only checks at startup), then log out
+         and in. The console must print "Role column found...".
+
+PROBLEM: 400 "Roles are not enabled yet..."
+FIX:     You sent a role but the column does not exist. Do Step 9 and
+         restart the backend.
+
+PROBLEM: Browser shows a CORS error after logging in
+FIX:     backend/.env CORS_ORIGIN must exactly match the address in your
+         browser bar (e.g. http://localhost:5173). Restart the backend.
+
+PROBLEM: 429 "Too many attempts"
+FIX:     Wait 15 minutes, or restart the backend to reset the counter.
+
+PROBLEM: After enabling RLS something stopped working
+FIX:     Send me the exact error. As a quick undo (only while debugging):
+           ALTER TABLE users_info DISABLE ROW LEVEL SECURITY;
+
+PROBLEM: "Cannot reach the server. Is the backend running?"
+FIX:     Start the backend; check VITE_API_URL in frontend/.env; restart
+         the frontend after editing .env.
+
+PROBLEM: I'm locked out - no admin exists
+FIX:     In Supabase SQL Editor:
+           UPDATE users_info SET role = 'admin'
+           WHERE LOWER(email) = LOWER('you@example.com');
+         then log out and in.
+
+==========================================================================
+ END OF GUIDE
+==========================================================================

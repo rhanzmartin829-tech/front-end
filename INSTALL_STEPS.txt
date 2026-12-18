@@ -1,0 +1,145 @@
+==========================================================
+ FRONTEND INSTALLATION GUIDE
+ React + Vite + TypeScript + Tailwind CSS
+==========================================================
+
+BEFORE YOU START
+- Node.js 18+ installed (check with:  node -v)
+- Your BACKEND is set up and running (see the backend INSTALL_STEPS.txt)
+
+----------------------------------------------------------
+STEP 1: UNZIP AND OPEN THE PROJECT
+----------------------------------------------------------
+1. Extract frontend.zip. Put the "frontend" folder next to your
+   "backend" folder, for example:
+       Projects/
+         backend/
+         frontend/
+2. Open the "frontend" folder in VS Code (File > Open Folder).
+3. Open a terminal: Terminal > New Terminal.
+   It must be inside the "frontend" folder (you should see package.json
+   when you type  dir  on Windows or  ls  on Mac/Linux).
+
+----------------------------------------------------------
+STEP 2: INSTALL DEPENDENCIES
+----------------------------------------------------------
+    npm install
+
+What gets installed:
+  react, react-dom     -> the UI library
+  vite                 -> fast dev server and build tool
+  tailwindcss          -> utility-class styling
+  @tailwindcss/vite    -> connects Tailwind to Vite
+  typescript           -> type checking
+  @vitejs/plugin-react -> lets Vite understand React
+
+----------------------------------------------------------
+STEP 3: CHECK THE .env FILE
+----------------------------------------------------------
+Open ".env" in the frontend folder. It should contain:
+
+    VITE_API_URL=http://localhost:3000
+
+This must match the PORT your backend runs on.
+(Variables in Vite must start with VITE_ to be readable in React.)
+
+----------------------------------------------------------
+STEP 4: START THE BACKEND FIRST
+----------------------------------------------------------
+Open a terminal in the "backend" folder and run:
+
+    npm run dev
+
+Wait for:  Server running at http://localhost:3000
+
+Leave this terminal open.
+
+----------------------------------------------------------
+STEP 5: START THE FRONTEND
+----------------------------------------------------------
+Open a SECOND terminal (click the + in VS Code's terminal panel),
+make sure it is in the "frontend" folder, and run:
+
+    npm run dev
+
+You will see:   Local:   http://localhost:5173/
+
+Open http://localhost:5173 in your browser.
+
+----------------------------------------------------------
+STEP 6: USE THE APP
+----------------------------------------------------------
+- REGISTER: fill the form on the left and click "Register".
+- VIEW: all users appear in the table on the right.
+- SEARCH: type in the search box to filter by name, email or phone.
+- EDIT: click "Edit" on a row, change fields, click "Save changes".
+  Leave the password blank to keep the current one.
+- DELETE: click "Delete" and confirm.
+
+----------------------------------------------------------
+STEP 7: BUILD FOR PRODUCTION (OPTIONAL, LATER)
+----------------------------------------------------------
+    npm run build      (creates the "dist" folder)
+    npm run preview    (test the built version locally)
+
+----------------------------------------------------------
+HOW THE FILES WORK
+----------------------------------------------------------
+index.html                  Page shell; loads src/main.tsx
+src/main.tsx                Starts React and mounts <App />
+src/index.css               Loads Tailwind CSS
+src/App.tsx                 Main page: state, loading data, add/edit/delete logic
+src/api/users.ts            All calls to the backend (fetch) in one place
+src/types.ts                TypeScript shapes for users
+src/utils/format.ts         Date formatting and initials helpers
+src/components/UserForm.tsx Form used for registering AND editing
+src/components/UserTable.tsx Table of users with Edit/Delete buttons
+src/components/Modal.tsx    Popup window (edit + delete confirmation)
+src/components/Toast.tsx    Green/red success/error notification
+.env                        Backend URL setting
+
+Data flow:  Form -> App.tsx handler -> api/users.ts fetch()
+            -> backend /api/users -> Supabase -> JSON back -> table updates
+
+----------------------------------------------------------
+TROUBLESHOOTING
+----------------------------------------------------------
+PROBLEM: Page says "Cannot reach the server. Is the backend running?"
+FIX:     Start the backend (Step 4). Check VITE_API_URL in .env matches
+         the backend port. Restart the frontend after editing .env.
+
+PROBLEM: Browser console shows a CORS error
+FIX:     In backend/.env set  CORS_ORIGIN=http://localhost:5173
+         (exactly the address in your browser), then restart the backend.
+
+PROBLEM: Port 5173 is already in use
+FIX:     Vite will pick another port (e.g. 5174). Update CORS_ORIGIN in
+         backend/.env to that address and restart the backend.
+
+PROBLEM: "A user with this email already exists."
+FIX:     That email is already registered. Use another email.
+
+PROBLEM: Styles look missing (plain unstyled page)
+FIX:     Make sure src/index.css contains  @import "tailwindcss";
+         and src/main.tsx imports "./index.css". Restart npm run dev.
+
+PROBLEM: Changes to .env not applied
+FIX:     Stop (Ctrl+C) and run npm run dev again.
+
+PROBLEM: "npm is not recognized"
+FIX:     Install Node.js LTS from https://nodejs.org and restart VS Code.
+
+PROBLEM: Date shows a day earlier than expected
+FIX:     Use the updated backend.zip (it returns dates as plain
+         YYYY-MM-DD text).
+
+==========================================================
+
+==========================================================
+ UPDATE: LOGIN IS NOW REQUIRED
+==========================================================
+The app now opens on a LOGIN page (Log in / Register tabs).
+- Register a new account, or log in with an existing one.
+- Your login is remembered after refreshing; "Log out" is top right.
+- The backend must be the NEW version (it needs JWT_SECRET in .env).
+- Full guide: AUTHENTICATION_GUIDE.txt (included in this folder).
